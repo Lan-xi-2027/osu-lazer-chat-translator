@@ -1,0 +1,17 @@
+{
+  "endpoint": "https://api.openai.com/v1/chat/completions",
+  "model": "gpt-4o-mini",
+  "api_key": "",
+  "poll_interval": 1.2,
+  "ocr_scale": 2.5,
+  "panel_width": 560,
+  "panel_height": 470,
+  "panel_x": null,
+  "panel_y": null,
+  "show_original": true,
+  "translate_backlog": 12,
+  "max_entries": 120,
+  "region": null,
+  "time_col_max": 0.136,
+  "user_col_max": 0.242
+}

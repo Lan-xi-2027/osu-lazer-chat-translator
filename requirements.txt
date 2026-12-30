@@ -1,0 +1,9 @@
+pillow>=10.0
+numpy>=1.26
+winrt-runtime>=2.0; platform_system == "Windows"
+winrt-Windows.Foundation>=2.0; platform_system == "Windows"
+winrt-Windows.Foundation.Collections>=2.0; platform_system == "Windows"
+winrt-Windows.Globalization>=2.0; platform_system == "Windows"
+winrt-Windows.Graphics.Imaging>=2.0; platform_system == "Windows"
+winrt-Windows.Media.Ocr>=2.0; platform_system == "Windows"
+winrt-Windows.Storage.Streams>=2.0; platform_system == "Windows"
