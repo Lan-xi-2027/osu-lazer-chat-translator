@@ -2,7 +2,9 @@
 
 简体中文 | [English](README.en.md)
 
-一个外挂式的 osu!lazer 聊天实时中文翻译小窗：**截取 osu!lazer 窗口画面 → Windows 自带 OCR 识别聊天文字 → 调用任意 OpenAI 兼容接口翻译成简体中文 → 显示在置顶面板里**。
+一个外挂式的 osu!lazer 聊天实时中文翻译小窗：**截取 osu!lazer 窗口画面 → Windows 自带 OCR 识别聊天文字 → 调用翻译接口翻译成简体中文 → 显示在置顶面板里**。
+
+默认使用微软 Edge 的免密钥翻译接口（**免费、不需要 API key、不需要注册**）；也可以在 `settings.json` 里把 `provider` 改成 `"openai"`，切换成任意 OpenAI 兼容的 Chat Completions 接口（OpenAI、DeepSeek、Kimi、本地 Ollama 等）。
 
 不需要 osu! 插件，不修改游戏文件，也不向游戏注入任何东西。
 
@@ -17,7 +19,7 @@
 - 可开关显示英文原文，译文/原文对照查看
 - 启动时翻译当前最近若干条消息，之后只翻译新出现的消息
 - 关闭 osu!lazer 约 1 分钟后自动退出，不后台常驻
-- 翻译接口可配置：OpenAI、DeepSeek、Kimi、OpenRouter、Ollama、LM Studio……只要兼容 OpenAI Chat Completions（`/chat/completions`）
+- 默认微软翻译（免费免 key）；也可切换 OpenAI、DeepSeek、Kimi、OpenRouter、Ollama、LM Studio……只要兼容 OpenAI Chat Completions（`/chat/completions`）
 
 ## 环境要求
 
@@ -27,7 +29,7 @@
   - 设置 → 时间和语言 → 语言和区域 → 添加 **English (United States)** → 语言选项 → 可选语言功能 → **光学字符识别（OCR）**
   - 或用管理员 PowerShell：`Add-WindowsCapability -Online -Name Language.OCR~~~en-US~0.0.1.0`
   - 缺 en-US 时会退回系统用户语言里的 OCR 引擎，但英文识别率会差一些
-- 一个能访问的 OpenAI 兼容接口（也可以是完全本地的模型服务）
+- 能访问 `edge.microsoft.com` 的网络（默认微软翻译）；或者一个 OpenAI 兼容接口（也可以是完全本地的模型服务）
 
 ## 安装
 
@@ -38,12 +40,14 @@ python -m pip install -r requirements.txt
 copy settings.example.json settings.json
 ```
 
-然后编辑 `settings.json`，至少填好 `endpoint`、`model`、`api_key`（本地服务通常不需要 key）。
+默认的 `provider` 是 `"microsoft"`，**不需要填任何 key 就能直接用**。如果想改用大模型接口，把 `provider` 改成 `"openai"`，并填好 `endpoint`、`model`、`api_key`（本地服务通常不需要 key）。
 
 ## 配置 `settings.json`
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
+| `provider` | `microsoft` | 翻译方式：`microsoft` = 微软 Edge 免密钥接口（免费）；`openai` = 任意 OpenAI 兼容 Chat Completions 接口 |
+| `target_language` | `zh-Hans` | 目标语言代码（微软接口用，`zh-Hans` 为简体中文） |
 | `endpoint` | `https://api.openai.com/v1/chat/completions` | OpenAI 兼容 Chat Completions 的**完整 URL** |
 | `model` | `gpt-4o-mini` | 模型名，填你接口支持的模型 |
 | `api_key` | `""` | API Key；留空时也可以用环境变量 `LAZER_TRANSLATOR_API_KEY` |
@@ -61,6 +65,10 @@ copy settings.example.json settings.json
 ### 接口配置示例
 
 ```jsonc
+// 默认：微软 Edge 免密钥翻译（无需 endpoint / model / api_key）
+{ "provider": "microsoft", "target_language": "zh-Hans" }
+
+// 以下为 provider = "openai" 时使用
 // OpenAI
 { "endpoint": "https://api.openai.com/v1/chat/completions", "model": "gpt-4o-mini", "api_key": "sk-..." }
 
@@ -76,6 +84,11 @@ copy settings.example.json settings.json
 
 只写其中需要的字段到 `settings.json` 即可，其余字段会使用默认值。
 任何暴露了 OpenAI 兼容 `/chat/completions` 端点的本机代理或桌面端代理都可以直接填进去。
+
+> 说明：微软接口是 Edge 浏览器前端使用的非公开端点
+> （`POST https://edge.microsoft.com/translate/translatetext?from=&to=zh-Hans&isEnterpriseClient=false`，
+> 请求体为 JSON 字符串数组），路径或风控策略可能随时调整。本项目已实现失败重试与逐条降级；
+> 如果该接口以后失效，把 `provider` 改回 `"openai"` 并配置一个 OpenAI 兼容接口即可。
 
 ## 使用
 
@@ -125,7 +138,7 @@ region = [0.1068, 0.6481, 0.9974, 0.9722]   # x0, y0, x1, y1，相对整个窗�
 
 **提示「OCR 引擎不可用」**：没装 Windows 英文 OCR 语言包，按上面的「环境要求」安装。
 
-**提示「翻译失败（检查接口配置与网络）」**：先用 `--once --translate --debug` 测试；检查 `endpoint` 是否为完整 URL、`model` 是否在接口的模型列表里、`api_key` 是否正确、接口是否要求额外请求头（例如 OpenRouter 的 `HTTP-Referer`；本项目只发 `Authorization`，因此部分需要特殊头的服务可能不适用）。错误详情见 `translator.log`。
+**提示「翻译失败（检查网络或翻译接口）」**：先用 `--once --translate --debug` 测试。使用默认微软接口时，确认能访问 `edge.microsoft.com`（被拦截时可改用 `"provider": "openai"`）；使用 OpenAI 兼容接口时，检查 `endpoint` 是否为完整 URL、`model` 是否在接口的模型列表里、`api_key` 是否正确、接口是否要求额外请求头（例如 OpenRouter 的 `HTTP-Referer`；本项目只发 `Authorization`，因此部分需要特殊头的服务可能不适用）。错误详情见 `translator.log`。
 
 **完全没反应 / 没有面板**：确认 osu!lazer 窗口在前台、聊天列表可见且窗口没有最小化；用 `--once` 测试能找到窗口并识别到消息。`run.bat` 用 `pythonw` 启动时看不到报错，可以改用 `python lazer_translator.py` 在前台运行查看输出。
 
@@ -142,7 +155,7 @@ region = [0.1068, 0.6481, 0.9974, 0.9722]   # x0, y0, x1, y1，相对整个窗�
 - **只在 1920×1080 / 100% 缩放下验证过**；其它分辨率或 UI 缩放可能需要调整 `region` 等字段。
 - 只处理**纯文本**：表情、图片、音效等无法翻译；多行消息能拼接但可能错位；OCR 本身会误识别用户名、链接、特殊字符。
 - 不发送消息、不修改游戏，只读取你屏幕上看得到的聊天文字；窗口最小化时会暂停。
-- 发送给大模型接口的聊天内容会离开本机；涉及隐私或敏感聊天时请改接本地模型，并自行查看所配置服务的隐私政策。
+- 发送给翻译接口的聊天内容会离开本机（默认发往微软，OpenAI 模式下发往你配置的接口）；涉及隐私或敏感聊天时请改接本地模型，并自行查看所配置服务的隐私政策。
 - 面板界面目前是中文。
 
 ## 项目结构
