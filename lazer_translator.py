@@ -5,7 +5,8 @@
   1. 每 1.2 秒用 PrintWindow 截取 osu!lazer 窗口（不受其他窗口遮挡影响）
   2. 裁剪出聊天消息列表区域，用 Windows OCR 识别聊天文字
   3. 按列解析出「时间 / 用户名 / 正文」，识别新消息（去重）
-  4. 把新消息批量交给任意 OpenAI 兼容的 Chat Completions 接口翻译成简体中文
+  4. 把新消息批量交给微软翻译（Edge 免密钥接口，默认）或任意 OpenAI 兼容的
+     Chat Completions 接口翻译成简体中文
   5. 在置顶面板中显示中文译文（可切换显示原文）
 
 用法：
@@ -30,6 +31,7 @@ import threading
 import time
 import traceback
 import urllib.request
+import urllib.parse
 from collections import deque
 from pathlib import Path
 
@@ -46,6 +48,8 @@ LOG_PATH = APP_DIR / "translator.log"
 MUTEX_NAME = "Local\\osu_lazer_translator_singleton_v1"
 
 DEFAULT_CONFIG = {
+    "provider": "microsoft",
+    "target_language": "zh-Hans",
     "endpoint": "https://api.openai.com/v1/chat/completions",
     "model": "gpt-4o-mini",
     "api_key": "",
@@ -435,6 +439,41 @@ def http_translate(endpoint, model, messages, api_key="", timeout=60):
         raise RuntimeError("桥接返回格式异常: %s" % str(data)[:200])
 
 
+MS_TRANSLATE_URL = "https://edge.microsoft.com/translate/translatetext"
+MS_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+)
+
+
+def microsoft_translate(texts, target="zh-Hans", timeout=25):
+    """微软 Edge 免密钥翻译接口（非公开，无需 API key），返回与输入等长的译文列表。"""
+    if not texts:
+        return []
+    query = urllib.parse.urlencode({"from": "", "to": target, "isEnterpriseClient": "false"})
+    body = json.dumps(list(texts), ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        MS_TRANSLATE_URL + "?" + query,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": MS_UA,
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8", "replace"))
+    if not isinstance(data, list) or len(data) != len(texts):
+        raise RuntimeError("微软翻译返回格式异常: %s" % str(data)[:200])
+    out = []
+    for item in data:
+        try:
+            out.append(str(item["translations"][0]["text"] or "").strip())
+        except (KeyError, IndexError, TypeError):
+            out.append("")
+    return out
+
+
 def parse_numbered(text, count):
     out = {}
     cur = None
@@ -460,7 +499,9 @@ def cjk_ratio(text):
     return cjk / len(chars)
 
 
-def translate_texts(texts, endpoint, model, log=None, api_key=""):
+def translate_texts(
+    texts, endpoint=None, model=None, log=None, api_key="", provider="openai", target="zh-Hans"
+):
     """批量翻译，返回与输入等长的列表；None 表示这条翻译失败。"""
     result = [None] * len(texts)
     todo = []
@@ -470,6 +511,37 @@ def translate_texts(texts, endpoint, model, log=None, api_key=""):
             result[i] = t
         else:
             todo.append(i)
+    if provider == "microsoft":
+        # 微软接口按批提交，控制单批条数与总字符数，失败时逐条重试
+        pos = 0
+        while pos < len(todo):
+            chunk = []
+            chars = 0
+            while pos < len(todo) and len(chunk) < 10:
+                idx = todo[pos]
+                length = len(texts[idx] or "")
+                if chunk and chars + length > 3000:
+                    break
+                chunk.append(idx)
+                chars += length
+                pos += 1
+            try:
+                outs = microsoft_translate([texts[i] for i in chunk], target=target)
+                for i, val in zip(chunk, outs):
+                    if val:
+                        result[i] = val
+            except Exception as exc:  # noqa: BLE001
+                if log:
+                    log("微软翻译批量失败: %s" % exc)
+            for i in chunk:
+                if result[i] is None:
+                    try:
+                        val = microsoft_translate([texts[i]], target=target)[0]
+                        result[i] = val or None
+                    except Exception as exc:  # noqa: BLE001
+                        if log:
+                            log("微软翻译单条失败: %s | %s" % (exc, texts[i][:60]))
+        return result
     for start in range(0, len(todo), 8):
         idxs = todo[start:start + 8]
         numbered = "\n".join("%d. %s" % (n + 1, texts[i]) for n, i in enumerate(idxs))
@@ -726,9 +798,13 @@ class TranslatorWorker(threading.Thread):
         endpoint = self.cfg.get("endpoint")
         model = self.cfg.get("model")
         api_key = self.cfg.get("api_key", "")
+        provider = self.cfg.get("provider", "microsoft")
+        target = self.cfg.get("target_language", "zh-Hans")
         self.status("正在翻译 %d 条…" % len(messages))
         texts = [m["text"] for m in messages]
-        results = translate_texts(texts, endpoint, model, log=log, api_key=api_key)
+        results = translate_texts(
+            texts, endpoint, model, log=log, api_key=api_key, provider=provider, target=target
+        )
         ok_any = False
         for m, zh in zip(messages, results):
             key = norm_text(m["text"])
@@ -763,7 +839,7 @@ class TranslatorWorker(threading.Thread):
         if ok_any:
             self.status("监听中 · 已翻译 %d 条" % self.translated_count)
         else:
-            self.status("翻译失败（检查接口配置与网络）", "error")
+            self.status("翻译失败（检查网络或翻译接口）", "error")
 
 
 # ----------------------------------------------------------------------------
@@ -1063,6 +1139,8 @@ def run_once(do_translate):
         zh_list = translate_texts(
             [m["text"] for m in msgs], cfg["endpoint"], cfg["model"],
             log=print, api_key=cfg.get("api_key", ""),
+            provider=cfg.get("provider", "microsoft"),
+            target=cfg.get("target_language", "zh-Hans"),
         )
         print("translate %.2fs" % (time.time() - t2))
     for m, zh in zip(msgs, zh_list):
