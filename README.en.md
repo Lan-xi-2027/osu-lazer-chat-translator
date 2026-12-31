@@ -2,7 +2,9 @@
 
 [简体中文](README.md) | English
 
-An external, non-invasive translation overlay for osu!lazer chat: it **captures the osu!lazer window with `PrintWindow`, reads the chat area with the built-in Windows OCR, sends new messages to any OpenAI-compatible `/chat/completions` endpoint, and shows Simplified Chinese translations in an always-on-top panel**.
+An external, non-invasive translation overlay for osu!lazer chat: it **captures the osu!lazer window with `PrintWindow`, reads the chat area with the built-in Windows OCR, sends new messages to a translation endpoint, and shows Simplified Chinese translations in an always-on-top panel**.
+
+By default it uses Microsoft Edge's free, key-less translation endpoint (no API key, no sign-up). You can set `"provider": "openai"` in `settings.json` to switch to any OpenAI-compatible `/chat/completions` endpoint instead (OpenAI, DeepSeek, Kimi, local Ollama, etc.).
 
 No osu! plugin, no game file modification, no injection.
 
@@ -17,7 +19,7 @@ No osu! plugin, no game file modification, no injection.
 - Toggle the English original text to compare with translations
 - Translates the most recent messages at startup, then only new ones
 - Exits automatically about one minute after osu!lazer closes
-- Configurable backend: OpenAI, DeepSeek, Kimi, OpenRouter, Ollama, LM Studio — anything exposing OpenAI Chat Completions
+- Default Microsoft translation (free, no key); also configurable to OpenAI, DeepSeek, Kimi, OpenRouter, Ollama, LM Studio — anything exposing OpenAI Chat Completions
 
 ## Requirements
 
@@ -27,7 +29,7 @@ No osu! plugin, no game file modification, no injection.
   - Settings → Time & language → Language & region → Add **English (United States)** → Language options → Optional language features → **Optical character recognition**
   - Or in an elevated PowerShell: `Add-WindowsCapability -Online -Name Language.OCR~~~en-US~0.0.1.0`
   - Without `en-US`, the engine falls back to the user's installed OCR languages, which may recognize English poorly
-- An accessible OpenAI-compatible endpoint (can be a local model server)
+- Network access to `edge.microsoft.com` (default Microsoft translation), or an accessible OpenAI-compatible endpoint (can be a local model server)
 
 ## Install
 
@@ -38,12 +40,14 @@ python -m pip install -r requirements.txt
 copy settings.example.json settings.json
 ```
 
-Edit `settings.json` and set at least `endpoint`, `model`, and `api_key` (local servers usually need no key).
+The default `provider` is `"microsoft"` and needs no key at all. To use an LLM endpoint instead, set `provider` to `"openai"` and fill in `endpoint`, `model`, and `api_key` (local servers usually need no key).
 
 ## Configuration
 
 | Key | Default | Description |
 |---|---|---|
+| `provider` | `microsoft` | Backend: `microsoft` = free Microsoft Edge key-less endpoint; `openai` = any OpenAI-compatible Chat Completions endpoint |
+| `target_language` | `zh-Hans` | Target language code for the Microsoft endpoint (`zh-Hans` = Simplified Chinese) |
 | `endpoint` | `https://api.openai.com/v1/chat/completions` | Full URL of the OpenAI-compatible Chat Completions endpoint |
 | `model` | `gpt-4o-mini` | Model name supported by your endpoint |
 | `api_key` | `""` | API key; if empty, the `LAZER_TRANSLATOR_API_KEY` environment variable is used |
@@ -61,6 +65,10 @@ Edit `settings.json` and set at least `endpoint`, `model`, and `api_key` (local 
 Endpoint examples:
 
 ```jsonc
+// Default: Microsoft Edge key-less translation (no endpoint/model/api_key needed)
+{ "provider": "microsoft", "target_language": "zh-Hans" }
+
+// The following apply when provider = "openai"
 // OpenAI
 { "endpoint": "https://api.openai.com/v1/chat/completions", "model": "gpt-4o-mini", "api_key": "sk-..." }
 // DeepSeek
@@ -72,6 +80,10 @@ Endpoint examples:
 ```
 
 Only the fields you need have to be present; the rest use defaults.
+
+> Note: the Microsoft endpoint is the unofficial endpoint used by Edge's front end
+> (`POST https://edge.microsoft.com/translate/translatetext?from=&to=zh-Hans&isEnterpriseClient=false`,
+> body = JSON array of strings). Its path or rate-limit policy may change at any time. This project retries in batches and falls back to per-message requests; if it stops working, set `provider` back to `"openai"` and configure an OpenAI-compatible endpoint.
 
 ## Usage
 
@@ -117,7 +129,7 @@ If your aspect ratio, DPI scaling, or layout differs and messages are missed or 
 - Verified on 1920×1080 at 100% scaling only; other setups may need region tuning.
 - Text only: emotes, images, and audio are not translated; multi-line messages are joined but may misalign; OCR can misread usernames, links, and special characters.
 - Does not send messages or modify the game; it only reads chat visible on screen and pauses while minimized.
-- Chat content is sent to the configured LLM endpoint. Use a local model for sensitive content and review your provider's privacy policy.
+- Chat content is sent to the configured translation endpoint (Microsoft by default, or your configured OpenAI-compatible endpoint). Use a local model for sensitive content and review your provider's privacy policy.
 - Panel UI is currently Chinese.
 
 ## License
